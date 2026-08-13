@@ -347,11 +347,23 @@ func isUnique(fl FieldLevel) bool {
 
 		if param == "" {
 			m := reflect.MakeMap(reflect.MapOf(elem, v.Type()))
-
+			// nil pointer elements are all treated as a single, equal value
+			// (nil == nil) so that several nils count as a duplicate. They
+			// cannot be used as a map key, so they are tracked separately.
+			var nilCount int
 			for i := 0; i < field.Len(); i++ {
-				m.SetMapIndex(reflect.Indirect(field.Index(i)), v)
+				item := field.Index(i)
+				if item.Kind() == reflect.Ptr && item.IsNil() {
+					nilCount++
+					continue
+				}
+				m.SetMapIndex(reflect.Indirect(item), v)
 			}
-			return field.Len() == m.Len()
+			distinct := m.Len()
+			if nilCount > 0 {
+				distinct++
+			}
+			return distinct == field.Len()
 		}
 
 		sf, ok := elem.FieldByName(param)
@@ -366,14 +378,27 @@ func isUnique(fl FieldLevel) bool {
 
 		m := reflect.MakeMap(reflect.MapOf(sfTyp, v.Type()))
 		var fieldlen int
+		// nil pointer elements are all treated as a single, equal value
+		// (nil == nil). They cannot be dereferenced, so track them separately
+		// rather than panicking on reflect.Indirect of a nil pointer.
+		var nilCount int
 		for i := 0; i < field.Len(); i++ {
-			key := reflect.Indirect(reflect.Indirect(field.Index(i)).FieldByName(param))
+			item := field.Index(i)
+			if item.Kind() == reflect.Ptr && item.IsNil() {
+				nilCount++
+				continue
+			}
+			key := reflect.Indirect(reflect.Indirect(item).FieldByName(param))
 			if key.IsValid() {
 				fieldlen++
 				m.SetMapIndex(key, v)
 			}
 		}
-		return fieldlen == m.Len()
+		distinct := m.Len()
+		if nilCount > 0 {
+			distinct++
+		}
+		return distinct == fieldlen+nilCount
 	case reflect.Map:
 		var m reflect.Value
 		if field.Type().Elem().Kind() == reflect.Ptr {

@@ -10931,6 +10931,85 @@ func TestUniqueValidationStructPtrSlice(t *testing.T) {
 	PanicMatches(t, func() { _ = validate.Var(testStructs, "unique=C") }, "Bad field name C")
 }
 
+// TestUniqueValidationPtrSliceWithNil reproduces a panic that occurred when a
+// slice of pointers contained nil elements: reflect.Indirect on a nil pointer
+// returns an invalid value that cannot be used as a map key. Nil pointer
+// elements must be treated as equal to each other (nil == nil) for the purpose
+// of duplicate detection.
+func TestUniqueValidationPtrSliceWithNil(t *testing.T) {
+	validate := New()
+
+	tests := []struct {
+		name     string
+		param    interface{}
+		rule     string
+		expected bool
+	}{
+		// Simple path (param == ""), []*string with nil elements.
+		{name: "two nils", param: []*string{nil, nil}, rule: "unique", expected: false},
+		{name: "nil and value", param: []*string{nil, stringPtr("a")}, rule: "unique", expected: true},
+		{name: "value and nil", param: []*string{stringPtr("a"), nil}, rule: "unique", expected: true},
+		{name: "two nils plus value", param: []*string{nil, stringPtr("a"), nil}, rule: "unique", expected: false},
+		{name: "single nil", param: []*string{nil}, rule: "unique", expected: true},
+		{name: "nil duplicates value dup", param: []*string{nil, stringPtr("a"), stringPtr("a")}, rule: "unique", expected: false},
+		{name: "nil pointer array", param: [2]*string{nil, nil}, rule: "unique", expected: false},
+		{name: "nil pointer array unique", param: [2]*string{nil, stringPtr("a")}, rule: "unique", expected: true},
+		// Struct-field path, []*struct with nil pointer elements.
+		{
+			name:     "struct-field two nil elements",
+			param:    []*struct{ A *string }{nil, nil},
+			rule:     "unique=A",
+			expected: false,
+		},
+		{
+			name: "struct-field nil and value",
+			param: []*struct{ A *string }{
+				nil,
+				{A: stringPtr("a")},
+			},
+			rule:     "unique=A",
+			expected: true,
+		},
+		{
+			name: "struct-field two nils plus value",
+			param: []*struct{ A *string }{
+				nil,
+				{A: stringPtr("a")},
+				nil,
+			},
+			rule:     "unique=A",
+			expected: false,
+		},
+	}
+
+	for _, test := range tests {
+		test := test
+		t.Run(test.name, func(t *testing.T) {
+			defer func() {
+				if r := recover(); r != nil {
+					t.Fatalf("unique panicked on %v: %v", test.param, r)
+				}
+			}()
+
+			errs := validate.Var(test.param, test.rule)
+			if test.expected {
+				if !IsEqual(errs, nil) {
+					t.Fatalf("expected unique to pass, got error: %v", errs)
+				}
+			} else {
+				if IsEqual(errs, nil) {
+					t.Fatalf("expected unique to fail, got nil error")
+				} else {
+					val := getError(errs, "", "")
+					if val.Tag() != "unique" {
+						t.Fatalf("expected unique tag, got: %v", val.Tag())
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestHTMLValidation(t *testing.T) {
 	tests := []struct {
 		param    string
